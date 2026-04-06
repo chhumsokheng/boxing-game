@@ -454,10 +454,25 @@ function drawSelectionFighter(ctx, f) {
 function drawBoxer(ctx, f) {
   const state = f.state;
   const pp = f.curPose || {};
-  const pAnimLean   = pp.upperLean  ?? 0;  // body rotation (cross=38°, hook=-32°)
-  const pAnimY      = pp.upperY     ?? 0;  // vertical (uppercut dip/rise)
-  const pAnimLungeX = pp.lungeX     ?? 0;  // forward lean (cross=30, jab=28)
-  const pAnimSquash = pp.squash     ?? 1;  // squash/stretch (uppercut dip=0.74)
+
+  // ── Read ALL animation parameters ──
+  const pAnimLean    = pp.upperLean    ?? 0;
+  const pAnimY       = pp.upperY      ?? 0;
+  const pAnimLungeX  = pp.lungeX      ?? 0;
+  const pAnimSquash  = pp.squash      ?? 1;
+  const pLowerSpread = pp.lowerSpread ?? 0;
+
+  // NEW — Real fighter body mechanics
+  const pShoulderRot = pp.shoulderRot ?? 0;   // independent shoulder rotation
+  const pRearArmX    = pp.rearArmX   ?? 0;   // rear glove X offset
+  const pRearArmY    = pp.rearArmY   ?? 0;   // rear glove Y offset
+  const pHeadTiltX   = pp.headTiltX  ?? 0;   // head lateral shift
+  const pHeadTiltY   = pp.headTiltY  ?? 0;   // head vertical shift
+  const pFrontFootX  = pp.frontFootX ?? 0;   // front foot step
+  const pRearFootX   = pp.rearFootX  ?? 0;   // rear foot step
+  const pFrontKnee   = pp.frontKnee  ?? 0;   // front knee bend
+  const pRearKnee    = pp.rearKnee   ?? 0;   // rear knee bend
+  const pTorsoTwist  = pp.torsoTwist ?? 0;   // upper/lower body separation
 
   const isDuck2   = state === 'duck';
   const hurt      = state === 'hurt';
@@ -466,31 +481,23 @@ function drawBoxer(ctx, f) {
   const isDash    = state === 'dash';
 
   let bodyLean = hurt ? 14 : isPull ? -18 : isSlip ? 12 : isDash ? -15 : 0;
-  bodyLean += pAnimLean;  
+  bodyLean += pAnimLean;
   let bodyY = isDuck2 ? 16 : 0;
-  bodyY += pAnimY;        
+  bodyY += pAnimY;
 
   // ── RENDER HIGH-FIDELITY PIXEL ART SPRITES IF AVAILABLE ──
   const img = SPRITES[f.rosterId];
   if (img && img.complete && img.naturalWidth > 0) {
     ctx.save();
-    
-    // Core animation physics (Translating rigid sprite with squash/stretch!)
     ctx.translate(pAnimLungeX, bodyY);
     ctx.rotate(bodyLean * Math.PI / 180);
     ctx.scale(1, pAnimSquash);
-
-    // Ground shadow
     ctx.fillStyle = 'rgba(0,0,0,0.28)';
     ctx.beginPath(); ctx.ellipse(-pAnimLungeX, 4, 28, 8, 0, 0, Math.PI*2); ctx.fill();
-
-    // Sprite drawing (origin is bottom-center, matching Fighter coordinate system)
     const aspect = img.naturalWidth / img.naturalHeight;
-    const drawH = f.spriteH || 185; 
+    const drawH = f.spriteH || 185;
     const drawW = aspect * drawH;
     ctx.drawImage(img, -drawW/2, -drawH, drawW, drawH);
-
-    // Attack Auras
     if (state === 'super' || state === 'dash') {
       ctx.save(); ctx.globalAlpha = 0.5;
       const aura = state === 'dash' ? '#00ccff' : '#ffcc00';
@@ -508,7 +515,9 @@ function drawBoxer(ctx, f) {
     return;
   }
 
-  // ── FALLBACK: PROCEDURAL CANVAS DRAWING ──
+  // ══════════════════════════════════════════════════════════════
+  //  PROCEDURAL CANVAS DRAWING — Full-body articulated boxer
+  // ══════════════════════════════════════════════════════════════
   const skin  = f.skinColor;
   const trunk = f.trunkColor;
   const glove = f.gloveColor;
@@ -522,17 +531,14 @@ function drawBoxer(ctx, f) {
   const blocking  = f.blocking || state === 'block';
   const jumping   = !f.onGround;
 
-  // ── ELBOW-BASED ARM POSITIONING (driven by ANIM_PHASES frontElbow) ──
-  // frontElbow: 0° = full extension (jab/cross peak), 90° = hook, 48° = guard
+  // ── ELBOW-BASED ARM POSITIONING ──
   const elbowAngle = (f.curPose && f.curPose.frontElbow !== undefined) ? f.curPose.frontElbow : 48;
 
-  // Shoulder anchor
   const sX = 16, sY = -74;
-  // Reach: shortens as elbow bends  (cosine mapping)
   const maxReach = 58;
   const bendFactor = Math.max(0, Math.cos(elbowAngle * Math.PI / 180));
   const reach = maxReach * (0.38 + 0.62 * bendFactor);
-  // Arm direction (forward angle from straight-down, depends on move type)
+
   let armDirDeg;
   if (isJab || isCross || isSuper)    armDirDeg = 82;
   else if (isDash)                    armDirDeg = 80;
@@ -548,69 +554,96 @@ function drawBoxer(ctx, f) {
   const pGy = sY + Math.sin(aRad) * reach;
   const pGr = (isSuper || isDash) ? 20 : 17;
 
-  // Elbow joint (midpoint bent perpendicular to arm axis by sin of angle)
   const mX = (sX + pGx) * 0.5, mY = (sY + pGy) * 0.5;
   const perpBend = Math.sin(elbowAngle * Math.PI / 180) * 18;
   const dX = pGx - sX, dY = pGy - sY;
   const dLen = Math.sqrt(dX*dX + dY*dY) || 1;
-  const hookMul = isHook ? -1 : 1;  // hook elbow pops backward
+  const hookMul = isHook ? -1 : 1;
   const elbX = mX + (-dY / dLen) * perpBend * hookMul;
   const elbY = mY + ( dX / dLen) * perpBend * hookMul;
 
-  // Guard / back glove
-  let gGx = -26, gGy = -86, gGr = 15;
-  if (blocking)  { gGx = -16; gGy = -100; gGr = 16; }
-  if (hurt)      { gGx = -14; gGy = -70; }
-  if (isHook)    { gGx = -30; gGy = -74; }
-  if (isUpcut)   { gGx = -22; gGy = -80; }
+  // ── Rear guard glove positioning — now driven by animation ──
+  let gGx = -26 + pRearArmX, gGy = -86 + pRearArmY, gGr = 15;
+  if (blocking)  { gGx = -16 + pRearArmX; gGy = -100 + pRearArmY; gGr = 16; }
+  if (hurt)      { gGx = -14 + pRearArmX; gGy = -70 + pRearArmY; }
+  if (isHook)    { gGx = -30 + pRearArmX; gGy = -74 + pRearArmY; }
+  if (isUpcut)   { gGx = -22 + pRearArmX; gGy = -80 + pRearArmY; }
 
   ctx.save();
-  ctx.translate(pAnimLungeX, bodyY);   // << LUNGE — cross lunges 30px, jab 28px forward!
+  ctx.translate(pAnimLungeX, bodyY);
 
-  // ── GROUND SHADOW ──
+  // ── GROUND SHADOW (stretches with stance width) ──
+  const shadowW = 28 + Math.abs(pFrontFootX - pRearFootX) * 0.3 + pLowerSpread * 0.5;
   ctx.fillStyle = 'rgba(0,0,0,0.28)';
-  ctx.beginPath(); ctx.ellipse(0, 4, 28, 8, 0, 0, Math.PI*2); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(0, 4, shadowW, 8, 0, 0, Math.PI*2); ctx.fill();
 
   ctx.save();
   ctx.rotate(bodyLean * Math.PI / 180);
-  ctx.scale(1, pAnimSquash);            // << SQUASH/STRETCH — uppercut dip=0.74, explode=1.18!
-
+  ctx.scale(1, pAnimSquash);
 
   // ══════════════════════════════════
-  // BOOTS / LEGS
+  //  LEGS — now with stepping + knee bends (real fighter footwork)
   // ══════════════════════════════════
-  function drawLeg(side) {
-    const stanceW = isDuck2 ? 16 : jumping ? 12 : 10;
-    const kx = side * stanceW;
-    const ky = isDuck2 ? -14 : jumping ? -16 : -10;
-    const ankleX = side * (stanceW - 2);
-    const ankleY = isDuck2 ? 8 : jumping ? 10 : 4;
+  function drawLeg(side, footOffset, kneeBend) {
+    // side: 1 = front leg, -1 = back leg
+    const baseStanceW = isDuck2 ? 16 : jumping ? 12 : 10;
+    const stanceW = baseStanceW + pLowerSpread * 0.5;
 
-    // Thigh (shorts color)
+    // Foot position — driven by animation footstep offset
+    const footX = side * stanceW + footOffset;
+    const footBaseY = isDuck2 ? 8 : jumping ? 10 : 4;
+
+    // Knee bend — higher kneeBend = more bent = lower body
+    const kneeAmount = Math.min(kneeBend, 20);
+    const kneeDropY = kneeAmount * 0.6;  // knee bends push ankle/boot down slightly
+    const kneeOutX = side * kneeAmount * 0.3; // knee pushes outward when bent
+    const ankleY = footBaseY + kneeDropY;
+
+    // Hip joint anchor
+    const hipX = side * 4;
+    const hipY = -18;
+
+    // Knee position (between hip and ankle, pushed out by bend)
+    const kneeX = (hipX + footX) * 0.5 + kneeOutX;
+    const kneeY = (hipY + ankleY) * 0.5 - 4 + kneeDropY * 0.3;
+
+    // ── Thigh (shorts color) ──
     ctx.fillStyle = trunk;
     ctx.beginPath();
-    ctx.moveTo(side * -12, -18);
-    ctx.quadraticCurveTo(kx, ky, ankleX - side*8, ankleY);
-    ctx.quadraticCurveTo(kx + side*4, ky+8, side * 12, -18);
+    ctx.moveTo(hipX - 8, hipY);
+    ctx.quadraticCurveTo(kneeX - 3, kneeY, footX - 6, ankleY);
+    ctx.quadraticCurveTo(kneeX + 8, kneeY + 4, hipX + 8, hipY);
     ctx.closePath(); ctx.fill();
 
-    // Shin (skin)
-    const skinG = ctx.createLinearGradient(ankleX-8, ankleY, ankleX+8, ankleY+34);
+    // Thigh muscle highlight
+    ctx.fillStyle = shadeColor(trunk, 10);
+    ctx.beginPath();
+    ctx.ellipse((hipX + kneeX)*0.5, (hipY + kneeY)*0.5, 6, 4, Math.atan2(kneeY-hipY, kneeX-hipX), 0, Math.PI*2);
+    ctx.fill();
+
+    // ── Shin (skin) ──
+    const shinLen = 32 - kneeDropY * 0.3;
+    const skinG = ctx.createLinearGradient(footX-8, ankleY, footX+8, ankleY+shinLen);
     skinG.addColorStop(0, shadeColor(skin,12)); skinG.addColorStop(1, shadeColor(skin,-10));
     ctx.fillStyle = skinG;
     ctx.beginPath();
-    ctx.moveTo(ankleX-8, ankleY);
-    ctx.quadraticCurveTo(ankleX+side*3, ankleY+16, ankleX-4, ankleY+34);
-    ctx.quadraticCurveTo(ankleX+side*6, ankleY+18, ankleX+9, ankleY);
+    ctx.moveTo(footX-7, ankleY);
+    ctx.quadraticCurveTo(footX+side*3, ankleY+shinLen*0.5, footX-3, ankleY+shinLen);
+    ctx.quadraticCurveTo(footX+side*5, ankleY+shinLen*0.55, footX+8, ankleY);
     ctx.closePath(); ctx.fill();
 
-    // Boot (tall boxing boot)
-    const bx = ankleX + side*1;
-    const by = ankleY + 30;
-    // Boot shaft
+    // Calf muscle
+    ctx.fillStyle = shadeColor(skin, 6);
+    ctx.beginPath();
+    ctx.ellipse(footX + side*2, ankleY + shinLen*0.35, 5, 7, 0.1*side, 0, Math.PI*2);
+    ctx.fill();
+
+    // ── Boot (tall boxing boot) ──
+    const bx = footX + side*1;
+    const by = ankleY + shinLen - 2;
     ctx.fillStyle = '#141414';
     ctx.beginPath(); ctx.roundRect(bx-9, by-14, 18, 20, 3); ctx.fill();
-    // Boot white top cuff
+    // Boot cuff
     ctx.fillStyle = '#e8e8e8';
     ctx.fillRect(bx-9, by-14, 18, 5);
     // Boot sole
@@ -618,18 +651,19 @@ function drawBoxer(ctx, f) {
     ctx.beginPath(); ctx.ellipse(bx+side*1, by+6, 11, 5, 0.1*side, 0, Math.PI*2); ctx.fill();
     ctx.fillStyle = '#ddd';
     ctx.beginPath(); ctx.ellipse(bx+side*1, by+7, 10, 2, 0.1*side, 0, Math.PI*2); ctx.fill();
-    // Boot lace dots
+    // Boot laces
     ctx.fillStyle = '#555';
     for(let li=0;li<3;li++){
       ctx.beginPath(); ctx.arc(bx-3, by-11+li*4, 1.2, 0, Math.PI*2); ctx.fill();
       ctx.beginPath(); ctx.arc(bx+3, by-11+li*4, 1.2, 0, Math.PI*2); ctx.fill();
     }
   }
-  // Back leg first, front leg on top
-  drawLeg(-1); drawLeg(1);
+  // Draw back leg first (with rearFootX + rearKnee), then front leg on top
+  drawLeg(-1, pRearFootX * -0.5, pRearKnee);
+  drawLeg(1, pFrontFootX * 0.5, pFrontKnee);
 
   // ══════════════════════════════════
-  // SHORTS (wide, pro boxer style)
+  //  SHORTS (wide, pro boxer style)
   // ══════════════════════════════════
   const sg = ctx.createLinearGradient(-22, -20, 0, 14);
   sg.addColorStop(0, shadeColor(trunk,15));
@@ -660,8 +694,15 @@ function drawBoxer(ctx, f) {
   ctx.fillRect(-22,-28,44,3);
 
   // ══════════════════════════════════
-  // TORSO (muscular, wide-shoulder cartoon)
+  //  TORSO — now with independent shoulder rotation (torsoTwist)
+  //  This creates the kinetic chain separation visible in real boxing:
+  //  hips face one direction, shoulders twisted another = power
   // ══════════════════════════════════
+  ctx.save();
+  // Apply torso twist — shoulders rotate independently from hips
+  const twistRad = (pTorsoTwist + pShoulderRot * 0.3) * Math.PI / 180;
+  ctx.rotate(twistRad);
+
   const tg = ctx.createLinearGradient(-22,-80, 22,-20);
   tg.addColorStop(0, shadeColor(skin,16));
   tg.addColorStop(0.5, skin);
@@ -673,13 +714,22 @@ function drawBoxer(ctx, f) {
   ctx.bezierCurveTo(-8,-86, 8,-86, 16,-80);
   ctx.bezierCurveTo(28,-72, 28,-45, 22,-22);
   ctx.closePath(); ctx.fill();
-  // Chest definition (pec shadow)
+
+  // Shoulder definition (visible rotation gives 3D depth)
+  const shoulderShift = pShoulderRot * 0.12;
+  // Front shoulder rises, back shoulder drops — visible rotation
+  ctx.fillStyle = shadeColor(skin, 8);
+  ctx.beginPath(); ctx.ellipse(16 + shoulderShift, -76, 10, 8, 0.3, 0, Math.PI*2); ctx.fill();
+  ctx.fillStyle = shadeColor(skin, -8);
+  ctx.beginPath(); ctx.ellipse(-16 - shoulderShift*0.5, -76, 9, 7, -0.3, 0, Math.PI*2); ctx.fill();
+
+  // Chest definition (pec shadow) — shifts with shoulder rotation
   ctx.fillStyle = shadeColor(skin,-22);
-  ctx.beginPath(); ctx.ellipse(-6,-60,12,9,-0.3,0,Math.PI); ctx.fill();
-  ctx.beginPath(); ctx.ellipse( 6,-60,12,9, 0.3,0,Math.PI); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(-6 - shoulderShift*0.3, -60, 12, 9, -0.3, 0, Math.PI); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(6 + shoulderShift*0.3, -60, 12, 9, 0.3, 0, Math.PI); ctx.fill();
   // Center chest line
   ctx.strokeStyle = shadeColor(skin,-15); ctx.lineWidth=1.5;
-  ctx.beginPath(); ctx.moveTo(0,-80); ctx.lineTo(0,-22); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(shoulderShift*0.2,-80); ctx.lineTo(shoulderShift*0.1,-22); ctx.stroke();
   // Abs
   ctx.fillStyle = shadeColor(skin,-14);
   for(let ai=0;ai<3;ai++){
@@ -688,9 +738,8 @@ function drawBoxer(ctx, f) {
   }
 
   // ══════════════════════════════════
-  // BACK GLOVE (guard, left arm)
+  //  BACK GLOVE (guard arm) — now tracks with animation
   // ══════════════════════════════════
-  // Back arm
   ctx.fillStyle = shadeColor(skin,-10);
   ctx.beginPath();
   ctx.moveTo(-18,-74);
@@ -702,98 +751,94 @@ function drawBoxer(ctx, f) {
   ggr.addColorStop(0,shadeColor(glove,30)); ggr.addColorStop(1,shadeColor(glove,-20));
   ctx.fillStyle = ggr;
   ctx.beginPath(); ctx.ellipse(gGx,gGy,gGr,gGr-2,0,0,Math.PI*2); ctx.fill();
-  // Glove thumb
   ctx.fillStyle = shadeColor(glove,-25);
   ctx.beginPath(); ctx.ellipse(gGx-9,gGy-5,6,4,-0.5,0,Math.PI*2); ctx.fill();
-  // Glove seam
   ctx.strokeStyle = shadeColor(glove,-35); ctx.lineWidth=1.5;
   ctx.beginPath(); ctx.arc(gGx,gGy,gGr*0.65,Math.PI*0.2,Math.PI*0.9); ctx.stroke();
-  // Glove shine
   ctx.fillStyle = 'rgba(255,255,255,0.32)';
   ctx.beginPath(); ctx.ellipse(gGx+5,gGy-6,7,5,-0.3,0,Math.PI*2); ctx.fill();
 
   // ══════════════════════════════════
-  // HEAD (big, rounded, cartoon)
+  //  HEAD — now with tilt/bob for realistic movement
+  //  Boxers tuck their chin behind the shoulder during punches.
   // ══════════════════════════════════
-  const headY = hurt ? -102 : isPull ? -108 : -108;
+  const baseHeadY = hurt ? -102 : isPull ? -108 : -108;
+  const headX = pHeadTiltX * 0.5;               // head shifts laterally
+  const headY = baseHeadY + pHeadTiltY * 0.4;   // head drops/rises
+
   // Neck
-  const neckG = ctx.createLinearGradient(-7,-85,7,-85);
+  const neckG = ctx.createLinearGradient(-7+headX,-85,7+headX,-85);
   neckG.addColorStop(0,shadeColor(skin,-10)); neckG.addColorStop(0.5,skin); neckG.addColorStop(1,shadeColor(skin,-10));
   ctx.fillStyle = neckG;
-  ctx.beginPath(); ctx.roundRect(-7,-88,14,16,3); ctx.fill();
+  ctx.beginPath(); ctx.roundRect(-7+headX,-88+pHeadTiltY*0.2,14,16,3); ctx.fill();
 
-  // Head shape — proportioned fighter
-  const hg = ctx.createRadialGradient(3, headY-3, 2, 0, headY, 20);
+  // Head shape
+  const hg = ctx.createRadialGradient(3+headX, headY-3, 2, headX, headY, 20);
   hg.addColorStop(0, shadeColor(skin,20));
   hg.addColorStop(0.5, skin);
   hg.addColorStop(1, shadeColor(skin,-18));
   ctx.fillStyle = hg;
   ctx.beginPath();
-  ctx.ellipse(0, headY, 18, 22, 0, 0, Math.PI*2); ctx.fill();
+  ctx.ellipse(headX, headY, 18, 22, pHeadTiltX * 0.008, 0, Math.PI*2); ctx.fill();
 
   // Ear
   ctx.fillStyle = shadeColor(skin,-12);
-  ctx.beginPath(); ctx.ellipse(-18, headY+2, 5, 7, 0.2, 0, Math.PI*2); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(-18+headX, headY+2, 5, 7, 0.2, 0, Math.PI*2); ctx.fill();
   ctx.fillStyle = shadeColor(skin,-22);
-  ctx.beginPath(); ctx.ellipse(-18, headY+2, 2.5, 4, 0.2, 0, Math.PI*2); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(-18+headX, headY+2, 2.5, 4, 0.2, 0, Math.PI*2); ctx.fill();
 
-  // Hair — flat-top style
+  // Hair
   const hairCol = '#0a0a0a';
   ctx.fillStyle = hairCol;
   ctx.beginPath();
-  ctx.ellipse(0, headY-18, 17, 7, 0, Math.PI, Math.PI*2); ctx.fill();
-  ctx.fillRect(-17, headY-22, 34, 7);
+  ctx.ellipse(headX, headY-18, 17, 7, 0, Math.PI, Math.PI*2); ctx.fill();
+  ctx.fillRect(-17+headX, headY-22, 34, 7);
 
   // Eyebrows
   ctx.fillStyle = '#0a0a0a';
-  ctx.beginPath(); ctx.roundRect(-13, headY-12, 9, 3, 2); ctx.fill();
-  ctx.beginPath(); ctx.roundRect(4, headY-12, 9, 3, 2); ctx.fill();
+  ctx.beginPath(); ctx.roundRect(-13+headX, headY-12, 9, 3, 2); ctx.fill();
+  ctx.beginPath(); ctx.roundRect(4+headX, headY-12, 9, 3, 2); ctx.fill();
 
   // Eyes
   ctx.fillStyle = '#fff';
-  ctx.beginPath(); ctx.ellipse(-7, headY-5, 4, 3, 0, 0, Math.PI*2); ctx.fill();
-  ctx.beginPath(); ctx.ellipse( 7, headY-5, 4, 3, 0, 0, Math.PI*2); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(-7+headX, headY-5, 4, 3, 0, 0, Math.PI*2); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(7+headX, headY-5, 4, 3, 0, 0, Math.PI*2); ctx.fill();
   ctx.fillStyle = '#111';
-  ctx.beginPath(); ctx.arc(-7, headY-5, 2.2, 0, Math.PI*2); ctx.fill();
-  ctx.beginPath(); ctx.arc( 7, headY-5, 2.2, 0, Math.PI*2); ctx.fill();
+  ctx.beginPath(); ctx.arc(-7+headX, headY-5, 2.2, 0, Math.PI*2); ctx.fill();
+  ctx.beginPath(); ctx.arc(7+headX, headY-5, 2.2, 0, Math.PI*2); ctx.fill();
 
   // Nose
   ctx.fillStyle = shadeColor(skin,-20);
-  ctx.beginPath(); ctx.ellipse(0,headY+3,5,4,0,0,Math.PI*2); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(headX, headY+3, 5, 4, 0, 0, Math.PI*2); ctx.fill();
   ctx.fillStyle = shadeColor(skin,-32);
-  ctx.beginPath(); ctx.arc(-4,headY+5,3,0,Math.PI*2); ctx.fill();
-  ctx.beginPath(); ctx.arc(4,headY+5,3,0,Math.PI*2); ctx.fill();
+  ctx.beginPath(); ctx.arc(-4+headX, headY+5, 3, 0, Math.PI*2); ctx.fill();
+  ctx.beginPath(); ctx.arc(4+headX, headY+5, 3, 0, Math.PI*2); ctx.fill();
 
-  // Mouth / mouthpiece
+  // Mouth
   ctx.strokeStyle = shadeColor(skin,-25); ctx.lineWidth = 1.5;
-  ctx.beginPath(); ctx.arc(0, headY+8, 5, 0.15, Math.PI-0.15); ctx.stroke();
+  ctx.beginPath(); ctx.arc(headX, headY+8, 5, 0.15, Math.PI-0.15); ctx.stroke();
 
-  // Beard — short boxer stubble (not a big blob)
+  // Beard
   if(f.beard){
     ctx.save();
     ctx.globalAlpha = 0.82;
-    // Jawline stubble
     ctx.fillStyle = shadeColor(skin, -38);
     ctx.beginPath();
-    // Bottom of face stubble area
-    ctx.ellipse(0, headY+12, 14, 9, 0, 0, Math.PI*2); ctx.fill();
-    // Chin
-    ctx.beginPath(); ctx.ellipse(0, headY+18, 9, 5, 0, 0, Math.PI*2); ctx.fill();
-    // Upper lip / mustache
+    ctx.ellipse(headX, headY+12, 14, 9, 0, 0, Math.PI*2); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(headX, headY+18, 9, 5, 0, 0, Math.PI*2); ctx.fill();
     ctx.fillStyle = shadeColor(skin, -44);
-    ctx.beginPath(); ctx.ellipse(-4, headY+6, 5, 2.5, 0.2, 0, Math.PI*2); ctx.fill();
-    ctx.beginPath(); ctx.ellipse( 4, headY+6, 5, 2.5, -0.2, 0, Math.PI*2); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(-4+headX, headY+6, 5, 2.5, 0.2, 0, Math.PI*2); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(4+headX, headY+6, 5, 2.5, -0.2, 0, Math.PI*2); ctx.fill();
     ctx.restore();
   }
 
-  // Headband sweat
+  // Headband
   ctx.strokeStyle = 'rgba(255,255,255,0.5)'; ctx.lineWidth = 2.5;
-  ctx.beginPath(); ctx.arc(0, headY, 18, Math.PI*1.1, Math.PI*1.9); ctx.stroke();
+  ctx.beginPath(); ctx.arc(headX, headY, 18, Math.PI*1.1, Math.PI*1.9); ctx.stroke();
 
   // ══════════════════════════════════
-  // FRONT ARM + PUNCH GLOVE  (elbow-articulated)
+  //  FRONT ARM + PUNCH GLOVE (elbow-articulated)
   // ══════════════════════════════════
-  // Upper arm  (shoulder → elbow)
   const armG = ctx.createLinearGradient(sX, sY, elbX, elbY);
   armG.addColorStop(0, skin); armG.addColorStop(1, shadeColor(skin, -8));
   ctx.fillStyle = armG;
@@ -802,10 +847,17 @@ function drawBoxer(ctx, f) {
   ctx.quadraticCurveTo(elbX - 5, elbY, elbX - 3, elbY + 5);
   ctx.quadraticCurveTo(elbX + 6, elbY + 2, sX + 7, sY + 2);
   ctx.closePath(); ctx.fill();
+  // Bicep bulge (flexing during punch)
+  const bicepFlex = Math.max(0, Math.sin(elbowAngle * Math.PI / 180)) * 4;
+  if (bicepFlex > 1) {
+    ctx.fillStyle = shadeColor(skin, 6);
+    const bMx = (sX + elbX) * 0.45, bMy = (sY + elbY) * 0.45;
+    ctx.beginPath(); ctx.ellipse(bMx, bMy, 5 + bicepFlex, 4, Math.atan2(elbY-sY, elbX-sX), 0, Math.PI*2); ctx.fill();
+  }
   // Elbow cap
   ctx.fillStyle = shadeColor(skin, -14);
   ctx.beginPath(); ctx.ellipse(elbX, elbY, 5, 4, Math.atan2(dY,dX), 0, Math.PI*2); ctx.fill();
-  // Forearm  (elbow → glove)
+  // Forearm
   const foreG = ctx.createLinearGradient(elbX, elbY, pGx, pGy);
   foreG.addColorStop(0, shadeColor(skin, -6)); foreG.addColorStop(1, shadeColor(skin, -14));
   ctx.fillStyle = foreG;
@@ -815,27 +867,28 @@ function drawBoxer(ctx, f) {
   ctx.quadraticCurveTo(fMx - 4, fMy, pGx - 2, pGy + pGr - 2);
   ctx.quadraticCurveTo(fMx + 5, fMy, elbX + 5, elbY + 2);
   ctx.closePath(); ctx.fill();
+  // Forearm muscle
+  ctx.fillStyle = shadeColor(skin, -4);
+  ctx.beginPath(); ctx.ellipse(fMx+1, fMy, 4, 6, Math.atan2(pGy-elbY, pGx-elbX), 0, Math.PI*2); ctx.fill();
 
   // Punch Glove
   const pgr2 = ctx.createRadialGradient(pGx,pGy,2,pGx,pGy,pGr+6);
   pgr2.addColorStop(0,shadeColor(glove,35)); pgr2.addColorStop(0.5,glove); pgr2.addColorStop(1,shadeColor(glove,-15));
   ctx.fillStyle = pgr2;
   ctx.beginPath(); ctx.ellipse(pGx,pGy,pGr,pGr-2,0,0,Math.PI*2); ctx.fill();
-  // Glove wrist wrap
   ctx.fillStyle = '#f0e8d0';
   ctx.beginPath(); ctx.ellipse(pGx-2,pGy+pGr-2,pGr*0.7,5,0,0,Math.PI*2); ctx.fill();
-  // Glove thumb
   ctx.fillStyle = shadeColor(glove,-22);
   ctx.beginPath(); ctx.ellipse(pGx-10,pGy-6,7,5,-0.5,0,Math.PI*2); ctx.fill();
-  // Glove seam
   ctx.strokeStyle = shadeColor(glove,-30); ctx.lineWidth=2;
   ctx.beginPath(); ctx.arc(pGx,pGy,pGr*0.6,Math.PI*0.2,Math.PI*0.8); ctx.stroke();
-  // Glove shine
   ctx.fillStyle = 'rgba(255,255,255,0.38)';
   ctx.beginPath(); ctx.ellipse(pGx+6,pGy-7,8,6,-0.3,0,Math.PI*2); ctx.fill();
 
+  ctx.restore(); // end torso twist
+
   // ══════════════════════════════════
-  // SPECIAL AURAS
+  //  SPECIAL AURAS
   // ══════════════════════════════════
   if (isSuper || isDash) {
     ctx.save(); ctx.globalAlpha = 0.7;
